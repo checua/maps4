@@ -37,6 +37,11 @@ await RadarWhatsAppChatDiscovery.DescubrirYReportarAsync(
 
 var chatsIniciales = RadarSettings.ChatsMonitoreados;
 
+// Blindaje Fase A + dedup Fase B: huellas durables en disco.
+// Si el archivo está corrupto, el almacén arranca vacío sin tumbar el Listener.
+var huellasRadar = new RadarFingerprintStore();
+Console.WriteLine($"Huellas RADAR cargadas: {huellasRadar.Count} (ventana {huellasRadar.VentanaHoras} h).");
+
 Console.WriteLine();
 Console.WriteLine("Chats configurados para Radar:");
 foreach (var chat in chatsIniciales)
@@ -185,7 +190,7 @@ while (true)
                 continue;
             }
 
-            var resultado = await ProcesarMensajesNuevos(page, chat, idsConocidos, interpreter);
+            var resultado = await ProcesarMensajesNuevos(page, chat, idsConocidos, interpreter, huellasRadar);
 
             if (resultado.Revisados > 0)
             {
@@ -224,6 +229,9 @@ while (true)
     {
         Console.WriteLine($"[RADAR] {ex.Message}");
     }
+
+    // Blindaje Fase A: salud al final de cada barrido, para el watchdog.
+    RadarHealthFile.Escribir(whatsappConectado: true, ultimoBarridoUtc: DateTime.UtcNow);
 
     await Task.Delay(RadarSettings.IntervaloRevisionMs);
 }
@@ -1135,13 +1143,15 @@ static async Task<(int Revisados, List<SolicitudInmobiliaria> Solicitudes, HashS
     IPage page,
     string chat,
     HashSet<string> knownIds,
-    IRadarInterpreter interpreter)
+    IRadarInterpreter interpreter,
+    RadarFingerprintStore huellas)
 {
     var messages = page.Locator("[data-testid^='conv-msg-'][data-id]");
     var count = await messages.CountAsync();
     var revisados = 0;
     var solicitudes = new List<SolicitudInmobiliaria>();
     var demandasInterpretadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var capturasNoConfirmadas = 0;
 
     for (var i = 0; i < count; i++)
     {
@@ -1156,6 +1166,7 @@ static async Task<(int Revisados, List<SolicitudInmobiliaria> Solicitudes, HashS
 
         if (!capture.Confirmado)
         {
+            capturasNoConfirmadas++;
             Console.WriteLine(
                 $"  [CAPTURE PENDING] {idCandidato}: {capture.MotivoNoConfirmado ?? "UNKNOWN"}; retry enabled.");
             continue;
@@ -1185,6 +1196,29 @@ static async Task<(int Revisados, List<SolicitudInmobiliaria> Solicitudes, HashS
 
         string text = capture.TextoPropio;
         var (autor, telefono) = await ExtraerRemitente(message, text);
+
+        // Dedup Fase B: mismo contenido + mismo autor en otro grupo
+        // es el mismo cross-post, aunque tenga otro MessageId.
+        // Fail-open: si la huella falla, la demanda sigue normal.
+        try
+        {
+            string? huella = RadarMessageFingerprint.Calcular(text, telefono);
+            if (huella is not null &&
+                huellas.TryReclamar(huella, chat, id, DateTime.UtcNow, out string? primerChat))
+            {
+                RadarHealthFile.RegistrarDuplicado();
+                knownIds.Add(id);
+                revisados++;
+                Console.WriteLine(
+                    $"  ↳ Duplicado cross-post omitido (primer chat: {primerChat}) en {chat}.");
+                continue;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  ⚠ Dedup no disponible, la demanda sigue normal: {ex.Message}");
+        }
+
         var radarMessage = new RadarMessage
         {
             MessageId = id,
@@ -1200,10 +1234,24 @@ static async Task<(int Revisados, List<SolicitudInmobiliaria> Solicitudes, HashS
 
         demandasInterpretadas.Add(id);
         revisados++;
+        RadarHealthFile.RegistrarMensaje();
         Console.WriteLine(
             $"  ↳ Interpretación {interpretacion.Motor}: {interpretacion.Solicitudes.Count} solicitud(es).");
 
         solicitudes.AddRange(interpretacion.Solicitudes);
+    }
+
+    // Blindaje Fase A: si en un barrido hay muchas capturas no
+    // confirmadas, probablemente cambió el DOM de WhatsApp Web.
+    // No se marcan como conocidas (ya se hace retry en el siguiente
+    // ciclo), solo se registra para salud/watchdog.
+    if (capturasNoConfirmadas >= 5)
+    {
+        RadarHealthFile.RegistrarErrorDom(
+            $"{capturasNoConfirmadas} capturas no confirmadas en {chat} en un barrido.");
+        Console.WriteLine(
+            $"  [SALUD DOM] {capturasNoConfirmadas} capturas no confirmadas en {chat}; " +
+            "posible cambio de interfaz de WhatsApp Web.");
     }
 
     return (revisados, solicitudes, demandasInterpretadas);

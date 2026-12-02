@@ -124,6 +124,15 @@ if (string.Equals(
 
 if (string.Equals(
     labMode,
+    "fingerprint-regression",
+    StringComparison.OrdinalIgnoreCase))
+{
+    RadarFingerprintRegression.Run();
+    return;
+}
+
+if (string.Equals(
+    labMode,
     "deep-links-regression",
     StringComparison.OrdinalIgnoreCase))
 {
