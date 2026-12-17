@@ -24,8 +24,33 @@ public static class RadarAgentCredentialStore
 
         if (!OperatingSystem.IsWindows())
         {
-            detalle = "La credencial protegida del Agent requiere Windows.";
-            return false;
+            // Prueba Linux (Muse): DPAPI no existe fuera de Windows.
+            // Se lee el token en texto plano desde el archivo de credencial
+            // (permisos 600 en el host). Nunca se imprime el token.
+            if (!File.Exists(path))
+            {
+                detalle = $"No existe la credencial del Agent: {path}";
+                return false;
+            }
+
+            try
+            {
+                token = File.ReadAllText(path).Trim();
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    detalle = "El archivo de credencial está vacío.";
+                    return false;
+                }
+
+                detalle = path;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                detalle = $"No fue posible leer la credencial: {ex.Message}";
+                token = string.Empty;
+                return false;
+            }
         }
 
         if (!File.Exists(path))
