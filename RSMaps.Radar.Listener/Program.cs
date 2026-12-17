@@ -23,12 +23,37 @@ using var playwright = await Playwright.CreateAsync();
 // En Windows, sin estas variables, el comportamiento es el de siempre.
 bool headless = Environment.GetEnvironmentVariable("RADAR_HEADLESS") == "1";
 string? chromiumPath = Environment.GetEnvironmentVariable("RADAR_CHROMIUM_PATH")?.Trim();
+
+// Prueba Linux (Muse): la salida a internet va por proxy del entorno.
+// Solo se usa si RADAR_USE_ENV_PROXY=1; nunca se imprime su valor.
+Proxy? proxy = null;
+if (Environment.GetEnvironmentVariable("RADAR_USE_ENV_PROXY") == "1")
+{
+    string? proxyUrl = Environment.GetEnvironmentVariable("https_proxy")
+        ?? Environment.GetEnvironmentVariable("HTTPS_PROXY");
+    if (!string.IsNullOrWhiteSpace(proxyUrl)
+        && Uri.TryCreate(proxyUrl, UriKind.Absolute, out Uri? proxyUri))
+    {
+        proxy = new Proxy
+        {
+            Server = $"{proxyUri.Scheme}://{proxyUri.Host}:{proxyUri.Port}",
+            Username = string.IsNullOrEmpty(proxyUri.UserInfo)
+                ? null
+                : Uri.UnescapeDataString(proxyUri.UserInfo.Split(':')[0]),
+            Password = proxyUri.UserInfo.Contains(':')
+                ? Uri.UnescapeDataString(proxyUri.UserInfo.Split(':', 2)[1])
+                : null
+        };
+    }
+}
+
 var context = await playwright.Chromium.LaunchPersistentContextAsync(
     userDataDir,
     new BrowserTypeLaunchPersistentContextOptions
     {
         Headless = headless,
         ExecutablePath = string.IsNullOrWhiteSpace(chromiumPath) ? null : chromiumPath,
+        Proxy = proxy,
         Args = headless ? new[] { "--no-sandbox", "--disable-dev-shm-usage" } : null,
         ViewportSize = headless ? new ViewportSize { Width = 1280, Height = 900 } : null
     });
