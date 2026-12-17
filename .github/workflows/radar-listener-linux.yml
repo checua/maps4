@@ -1,0 +1,49 @@
+name: RADAR Listener Linux (prueba Muse)
+
+on:
+  push:
+    branches:
+      - test/radar-linux-muse
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish Listener linux-x64
+        run: >
+          dotnet publish RSMaps.Radar.Listener/RSMaps.Radar.Listener.csproj
+          -c Release -r linux-x64 --self-contained false
+          -o publish-linux
+
+      - name: Zip
+        run: |
+          cd publish-linux
+          zip -r ../radar-listener-linux-x64.zip .
+          cd ..
+          ls -lh radar-listener-linux-x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-listener-linux-x64
+          path: radar-listener-linux-x64.zip
+
+      - name: Publish prerelease asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: radar-linux-test
+          name: RADAR Listener Linux (prueba)
+          prerelease: true
+          files: radar-listener-linux-x64.zip
