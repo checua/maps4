@@ -18,12 +18,19 @@ using var instanceLock = RadarAgentInstanceLock.Acquire();
 var userDataDir = Path.Combine(AppContext.BaseDirectory, "WhatsAppProfile");
 
 using var playwright = await Playwright.CreateAsync();
+
+// Prueba Linux (Muse): headless y Chromium externo solo si el entorno lo pide.
+// En Windows, sin estas variables, el comportamiento es el de siempre.
+bool headless = Environment.GetEnvironmentVariable("RADAR_HEADLESS") == "1";
+string? chromiumPath = Environment.GetEnvironmentVariable("RADAR_CHROMIUM_PATH")?.Trim();
 var context = await playwright.Chromium.LaunchPersistentContextAsync(
     userDataDir,
     new BrowserTypeLaunchPersistentContextOptions
     {
-        Headless = false,
-        ViewportSize = null
+        Headless = headless,
+        ExecutablePath = string.IsNullOrWhiteSpace(chromiumPath) ? null : chromiumPath,
+        Args = headless ? new[] { "--no-sandbox", "--disable-dev-shm-usage" } : null,
+        ViewportSize = headless ? new ViewportSize { Width = 1280, Height = 900 } : null
     });
 
 Console.WriteLine("WhatsApp Web abierto.");
