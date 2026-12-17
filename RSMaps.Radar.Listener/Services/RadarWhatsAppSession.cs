@@ -30,8 +30,45 @@ public static class RadarWhatsAppSession
                 new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         }
 
-        await page.Locator("[data-testid='chat-list']").WaitForAsync(
-            new LocatorWaitForOptions { Timeout = 60_000 });
+        // Prueba Linux (Muse): en headless no hay ventana para escanear el QR,
+        // así que se guarda una captura periódica y se espera más tiempo.
+        // Sin estas variables, el comportamiento es el de siempre (60 s).
+        int timeoutMs = int.TryParse(
+            Environment.GetEnvironmentVariable("RADAR_WHATSAPP_TIMEOUT_MS"),
+            out int parsedTimeout) && parsedTimeout > 0
+            ? parsedTimeout
+            : 60_000;
+        string? qrScreenshotPath =
+            Environment.GetEnvironmentVariable("RADAR_QR_SCREENSHOT_PATH")?.Trim();
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            try
+            {
+                await page.Locator("[data-testid='chat-list']").WaitForAsync(
+                    new LocatorWaitForOptions { Timeout = 10_000 });
+                break;
+            }
+            catch (Microsoft.Playwright.TimeoutException)
+            {
+                if (DateTime.UtcNow >= deadline)
+                    throw;
+
+                if (!string.IsNullOrWhiteSpace(qrScreenshotPath))
+                {
+                    try
+                    {
+                        await page.ScreenshotAsync(
+                            new PageScreenshotOptions { Path = qrScreenshotPath });
+                        Console.WriteLine($"  Captura QR guardada: {qrScreenshotPath}");
+                    }
+                    catch
+                    {
+                        // La captura es solo ayuda para escanear; no tumbar la sesión.
+                    }
+                }
+            }
+        }
 
         foreach (IPage duplicada in context.Pages
                      .Where(x => !x.IsClosed && !ReferenceEquals(x, page) && EsWhatsApp(x.Url))
