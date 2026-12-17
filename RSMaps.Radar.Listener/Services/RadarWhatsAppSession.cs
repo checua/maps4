@@ -49,7 +49,7 @@ public static class RadarWhatsAppSession
                     new LocatorWaitForOptions { Timeout = 10_000 });
                 break;
             }
-            catch (Microsoft.Playwright.TimeoutException)
+            catch (Exception ex) when (ex is System.TimeoutException || ex is PlaywrightException)
             {
                 if (DateTime.UtcNow >= deadline)
                     throw;
